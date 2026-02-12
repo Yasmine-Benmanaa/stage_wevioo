@@ -6,10 +6,10 @@ try:
     conn = mysql.connector.connect(
         user="root",
         password="",
-        host="localhost",      # ← très important ici
+        host="localhost",      
         port=3306,
         database="production",
-        connection_timeout=5   # ← pour éviter les blocages
+        connection_timeout=5  
     )
     print("✅ Connexion MySQL réussie via Python")
     conn.close()

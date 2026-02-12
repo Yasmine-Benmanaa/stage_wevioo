@@ -5,6 +5,8 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from datetime import datetime
 import pymysql
+import yagmail
+import pandas as pd
 
 app = FastAPI()
 
@@ -19,7 +21,7 @@ DATABASE_URL = f"mysql+pymysql://{MYSQL_USER}:{MYSQL_PASSWORD}@{MYSQL_HOST}:{MYS
 engine = create_engine(DATABASE_URL)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-last_update_time = None  # Variable globale pour suivre la dernière mise à jour
+last_update_time = None  
 
 @app.get("/")
 def read_root():
@@ -64,14 +66,21 @@ def update_dataset():
         db.commit()
         print(f"✅ Mise à jour réussie. Lignes affectées : {result.rowcount}")
         last_update_time = datetime.now()
+
+        # Générer et envoyer le rapport par mail
+        filepath = generate_report()
+        if filepath:
+            send_email_with_report(filepath)
+
     except Exception as e:
         print(f"❌ Erreur pendant la mise à jour : {e}")
     finally:
         db.close()
 
+
 scheduler = BackgroundScheduler()
 # ✅ Déclenche tous les jours à minuit
-scheduler.add_job(update_dataset, trigger=CronTrigger(hour=0, minute=0))
+scheduler.add_job(update_dataset, trigger=CronTrigger(hour=8, minute=0))
 scheduler.start()
 
 @app.api_route("/update", methods=["GET", "POST"])
@@ -97,3 +106,41 @@ def read_summary():
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()
+
+def generate_report():
+    db = SessionLocal()
+    try:
+        result = db.execute(text("SELECT * FROM production_summary ORDER BY date_reception DESC"))
+        rows = result.fetchall()
+        df = pd.DataFrame(rows, columns=result.keys())
+        filename = "rapport_production.csv"
+        df.to_csv(filename, index=False)
+        print(f"📄 Rapport généré : {filename}")
+        return filename
+    except Exception as e:
+        print(f"❌ Erreur génération rapport : {e}")
+        return None
+    finally:
+        db.close()
+def send_email_with_report(filepath):
+    EMAIL_SENDER = "yasminebenmanaa973@gmail.com"       # Remplace par ton email
+    EMAIL_PASSWORD = "qods ipgn dymi nfgn"    # Mot de passe application Gmail
+    EMAIL_RECEIVER = "yassbenmanaa@gmail.com" # Destinataire du mail
+
+    try:
+        yag = yagmail.SMTP(EMAIL_SENDER, EMAIL_PASSWORD)
+        subject = "📊 Rapport de Production Automatique"
+        contents = "Bonjour,\n\nVeuillez trouver ci-joint le rapport de production.\n\nCordialement."
+        yag.send(to=EMAIL_RECEIVER, subject=subject, contents=contents, attachments=filepath)
+        print("✅ Rapport envoyé par mail.")
+    except Exception as e:
+        print(f"❌ Erreur envoi mail : {e}")
+
+@app.get("/send-report")
+def send_report_now():
+    filepath = generate_report()
+    if filepath:
+        send_email_with_report(filepath)
+        return {"message": "Rapport généré et envoyé par mail."}
+    else:
+        raise HTTPException(status_code=500, detail="Erreur lors de la génération du rapport")
